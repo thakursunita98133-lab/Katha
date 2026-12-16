@@ -6,6 +6,7 @@ import { SidebarTab, StudioSidebar } from './components/StudioSidebar';
 import { StudioMonitor } from './components/StudioMonitor';
 import { TimelineEditor, TimelineTool } from './components/TimelineEditor';
 import { TopBar } from './components/TopBar';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import {
   createDeterministicWaveform,
   SEED_CHARACTERS,
@@ -777,6 +778,8 @@ export default function App() {
         onClose={() => setExportModalOpen(false)}
         onError={(msg) => setErrorBanner(msg)}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

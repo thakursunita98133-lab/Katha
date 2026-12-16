@@ -104,10 +104,13 @@ export interface MediaAsset {
 
 export type ExportResolution = '4k' | '2k' | '1080p' | 'vertical-4k';
 
+export type ExportFormat = 'mp4' | 'webm';
+
 export interface ExportSettings {
   resolution: ExportResolution;
   fps: 24 | 30 | 60;
   mode: 'cloud' | 'local';
+  format?: ExportFormat;
   bitrateMbps: number;
   includeSubtitles: boolean;
   filename: string;
@@ -117,6 +120,7 @@ export interface CloudRenderJob {
   id: string;
   projectTitle: string;
   resolution: ExportResolution;
+  format?: ExportFormat;
   width: number;
   height: number;
   fps: number;

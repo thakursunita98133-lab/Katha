@@ -4,12 +4,19 @@ dotenv.config();
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { randomUUID } from 'crypto';
 import { GoogleGenAI } from '@google/genai';
+
+const execFileAsync = promisify(execFile);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const RENDERS_DIR = path.resolve(process.cwd(), '.renders');
+const FFMPEG_PATH =
+  process.env.FFMPEG_PATH ||
+  (fs.existsSync('/usr/bin/ffmpeg') ? '/usr/bin/ffmpeg' : '');
 
 if (!fs.existsSync(RENDERS_DIR)) {
   fs.mkdirSync(RENDERS_DIR, { recursive: true });
@@ -40,6 +47,7 @@ interface RenderJobRecord {
   id: string;
   projectTitle: string;
   resolution: '4k' | '2k' | '1080p' | 'vertical-4k';
+  format: 'mp4' | 'webm';
   width: number;
   height: number;
   fps: number;
@@ -92,7 +100,15 @@ async function createApp() {
   app.use('/api/render/jobs', express.json({ limit: '5mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'kathaflow-studio' });
+    res.json({
+      ok: true,
+      service: 'kathaflow-studio',
+      videoEngine: {
+        ffmpegAvailable: Boolean(FFMPEG_PATH),
+        mp4Transcode: Boolean(FFMPEG_PATH),
+        clientMuxers: ['mp4-muxer', 'webm-muxer'],
+      },
+    });
   });
 
   // 1. AI Storyboard & Shot Breakdown (gemini-4-hydrogen)
@@ -558,12 +574,14 @@ async function createApp() {
     const {
       projectTitle = 'KathaFlow Master',
       resolution = '4k',
+      format = 'mp4',
       fps = 24,
     } = req.body ?? {};
 
     const validRes = ['4k', '2k', '1080p', 'vertical-4k'].includes(resolution)
       ? (resolution as RenderJobRecord['resolution'])
       : '4k';
+    const validFormat: 'mp4' | 'webm' = format === 'webm' ? 'webm' : 'mp4';
     const { width, height } = getResolutionDimensions(validRes);
     const id = randomUUID().slice(0, 8);
 
@@ -571,6 +589,7 @@ async function createApp() {
       id,
       projectTitle: String(projectTitle).slice(0, 80),
       resolution: validRes,
+      format: validFormat,
       width,
       height,
       fps: Number(fps) || 24,
@@ -602,22 +621,79 @@ async function createApp() {
           return;
         }
 
+        const sourceFormatHeader = String(req.headers['x-source-format'] || '').toLowerCase();
+        const sourceExt =
+          sourceFormatHeader === 'mp4' || req.headers['content-type'] === 'video/mp4'
+            ? 'mp4'
+            : 'webm';
+
         job.status = 'audio-mastering';
         job.progress = 72;
         job.stageLabel = 'Mastering 48kHz Audio & Subtitles';
 
-        const outPath = path.join(RENDERS_DIR, `${job.id}.webm`);
-        await fs.promises.writeFile(outPath, bodyBuffer);
+        const rawPath = path.join(RENDERS_DIR, `${job.id}_src.${sourceExt}`);
+        await fs.promises.writeFile(rawPath, bodyBuffer);
 
-        job.status = 'encoding';
-        job.progress = 92;
-        job.stageLabel = `Finalizing ${job.width}x${job.height} Container`;
+        let finalPath = rawPath;
+        let finalFormat: 'mp4' | 'webm' = sourceExt;
 
+        if (job.format === 'mp4' && sourceExt !== 'mp4' && FFMPEG_PATH) {
+          job.status = 'encoding';
+          job.progress = 88;
+          job.stageLabel = `Transcoding ${job.width}×${job.height} MP4 (H.264 + AAC)`;
+          const mp4Path = path.join(RENDERS_DIR, `${job.id}.mp4`);
+          await execFileAsync(
+            FFMPEG_PATH,
+            [
+              '-y',
+              '-i',
+              rawPath,
+              '-c:v',
+              'libx264',
+              '-preset',
+              'fast',
+              '-crf',
+              '18',
+              '-pix_fmt',
+              'yuv420p',
+              '-c:a',
+              'aac',
+              '-b:a',
+              '192k',
+              '-movflags',
+              '+faststart',
+              mp4Path,
+            ],
+            { timeout: 180_000 }
+          );
+          await fs.promises.unlink(rawPath).catch(() => {});
+          finalPath = mp4Path;
+          finalFormat = 'mp4';
+        } else if (job.format === 'webm' && sourceExt !== 'webm' && FFMPEG_PATH) {
+          job.status = 'encoding';
+          job.progress = 88;
+          job.stageLabel = `Transcoding ${job.width}×${job.height} WebM (VP9)`;
+          const webmPath = path.join(RENDERS_DIR, `${job.id}.webm`);
+          await execFileAsync(
+            FFMPEG_PATH,
+            ['-y', '-i', rawPath, '-c:v', 'libvpx-vp9', '-crf', '24', '-b:v', '0', '-c:a', 'libopus', webmPath],
+            { timeout: 180_000 }
+          );
+          await fs.promises.unlink(rawPath).catch(() => {});
+          finalPath = webmPath;
+          finalFormat = 'webm';
+        } else {
+          finalPath = path.join(RENDERS_DIR, `${job.id}.${sourceExt}`);
+          await fs.promises.rename(rawPath, finalPath);
+        }
+
+        const stat = await fs.promises.stat(finalPath);
+        job.format = finalFormat;
         job.status = 'completed';
         job.progress = 100;
-        job.stageLabel = 'Ready for Download';
-        job.filePath = outPath;
-        job.fileSizeBytes = bodyBuffer.length;
+        job.stageLabel = `Ready for Download (${finalFormat.toUpperCase()})`;
+        job.filePath = finalPath;
+        job.fileSizeBytes = stat.size;
         job.downloadUrl = `/api/render/download/${job.id}`;
 
         const { filePath: _fp, ...pub } = job;
@@ -647,10 +723,11 @@ async function createApp() {
       return;
     }
     const safeName = job.projectTitle.replace(/[^a-zA-Z0-9_-]+/g, '_').toLowerCase() || 'kathaflow';
-    res.setHeader('Content-Type', 'video/webm');
+    const ext = job.format === 'mp4' ? 'mp4' : 'webm';
+    res.setHeader('Content-Type', ext === 'mp4' ? 'video/mp4' : 'video/webm');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${safeName}_${job.resolution}_${job.id}.webm"`
+      `attachment; filename="${safeName}_${job.resolution}_${job.id}.${ext}"`
     );
     fs.createReadStream(job.filePath).pipe(res);
   });

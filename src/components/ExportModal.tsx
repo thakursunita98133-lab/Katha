@@ -12,6 +12,7 @@ import { calculateExportDimensions } from '../lib/timelineEngine';
 import {
   CharacterProfile,
   CloudRenderJob,
+  ExportFormat,
   ExportResolution,
   ExportSettings,
   TimelineClip,
@@ -47,6 +48,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'export' | 'queue'>(initialTab);
   const [resolution, setResolution] = useState<ExportResolution>('4k');
+  const [format, setFormat] = useState<ExportFormat>('mp4');
   const [fps, setFps] = useState<24 | 30 | 60>(24);
   const [mode, setMode] = useState<'cloud' | 'local'>('cloud');
   const [bitrateMbps, setBitrateMbps] = useState<number>(35);
@@ -56,6 +58,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [renderProgress, setRenderProgress] = useState(0);
   const [renderStage, setRenderStage] = useState('');
   const [localDownloadUrl, setLocalDownloadUrl] = useState<string | null>(null);
+  const [localActualFormat, setLocalActualFormat] = useState<ExportFormat>('mp4');
   const [completedCloudJob, setCompletedCloudJob] = useState<CloudRenderJob | null>(null);
 
   useEffect(() => {
@@ -77,9 +80,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       resolution,
       fps,
       mode,
+      format,
       bitrateMbps,
       includeSubtitles: burnSubtitles,
-      filename: `${projectTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${resolution}.webm`,
+      filename: `${projectTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${resolution}.${format}`,
     };
 
     try {
@@ -91,6 +95,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           body: JSON.stringify({
             projectTitle,
             resolution,
+            format,
             fps,
           }),
         });
@@ -100,7 +105,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         onRefreshJobs();
       }
 
-      const blob = await exportTimelineVideo(
+      const result = await exportTimelineVideo(
         clips,
         tracks,
         characters,
@@ -113,24 +118,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       );
 
       if (mode === 'cloud' && cloudJobId) {
-        setRenderProgress(96);
-        setRenderStage('Uploading master stream to Cloud Render storage');
+        setRenderProgress(95);
+        setRenderStage(
+          format === 'mp4' && result.actualFormat !== 'mp4'
+            ? 'Cloud FFmpeg mastering 4K MP4 (H.264 + AAC)'
+            : 'Uploading master stream to Cloud Render storage'
+        );
         const uploadRes = await fetch(`/api/render/jobs/${cloudJobId}/upload`, {
           method: 'POST',
-          headers: { 'Content-Type': 'video/webm' },
-          body: blob,
+          headers: {
+            'Content-Type': result.mimeType,
+            'x-source-format': result.actualFormat,
+          },
+          body: result.blob,
         });
         const finishedJob = await uploadRes.json();
         if (!uploadRes.ok) throw new Error(finishedJob.error || 'Cloud master upload failed');
         setRenderProgress(100);
-        setRenderStage('Cloud 4K Master Ready');
+        setRenderStage(`Cloud ${dims.label.split(' ')[0]} ${(finishedJob.format || format).toUpperCase()} Ready`);
         setCompletedCloudJob(finishedJob);
         onRefreshJobs();
       } else {
-        const url = URL.createObjectURL(blob);
+        const url = URL.createObjectURL(result.blob);
         setLocalDownloadUrl(url);
+        setLocalActualFormat(result.actualFormat);
         setRenderProgress(100);
-        setRenderStage('Local 4K Master Ready');
+        setRenderStage(`Local ${result.actualFormat.toUpperCase()} Master Ready`);
       }
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Export render failed');
@@ -226,13 +239,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     <span>Direct Browser Export</span>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Encodes WebM directly in your browser for instant offline saving.
+                    Encodes MP4 or WebM directly in your browser for instant offline saving.
                   </p>
                 </button>
               </div>
 
               {/* Resolution & Specs */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <div>
                   <label
                     htmlFor="export-resolution"
@@ -250,6 +263,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     <option value="2k">2K QHD (2560 × 1440)</option>
                     <option value="1080p">1080p Full HD (1920 × 1080)</option>
                     <option value="vertical-4k">4K Vertical (2160 × 3840)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="export-format"
+                    className="block text-xs font-medium text-slate-300 mb-1.5"
+                  >
+                    Container
+                  </label>
+                  <select
+                    id="export-format"
+                    value={format}
+                    onChange={(e) => setFormat(e.target.value as ExportFormat)}
+                    className="w-full bg-[#171B24] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none"
+                  >
+                    <option value="mp4">MP4 (H.264 + AAC)</option>
+                    <option value="webm">WebM (VP9 + Opus)</option>
                   </select>
                 </div>
 
@@ -344,11 +375,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               {localDownloadUrl && (
                 <a
                   href={localDownloadUrl}
-                  download={`${projectTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${resolution}.webm`}
+                  download={`${projectTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${resolution}.${localActualFormat}`}
                   className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Save Rendered {dims.label}</span>
+                  <span>Save Rendered {dims.label} ({localActualFormat.toUpperCase()})</span>
                 </a>
               )}
             </>
@@ -397,7 +428,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         {tab === 'export' && (
           <div className="px-5 py-3.5 border-t border-white/[0.08] bg-[#0F1117] flex items-center justify-between">
             <span className="text-xs text-slate-400 font-mono tabular-nums">
-              Output: {dims.width}×{dims.height} · {fps} fps · WebM VP9
+              Output: {dims.width}×{dims.height} · {fps} fps · {format === 'mp4' ? 'MP4 H.264' : 'WebM VP9'}
             </span>
             <button
               type="button"

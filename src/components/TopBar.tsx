@@ -6,6 +6,7 @@ import {
   Redo2,
   Undo2,
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   projectTitle: string;
@@ -84,6 +85,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Zone 3: Cloud Queue & Export 4K Primary Action */}
       <div className="flex items-center gap-3 shrink-0">
+        <PWAInstallButton />
         <button
           type="button"
           onClick={onOpenCloudQueue}
