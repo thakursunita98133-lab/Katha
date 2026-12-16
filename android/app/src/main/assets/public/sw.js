@@ -122,6 +122,12 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/index-D1mcNCId.css",
     "revision": null
   }, {
+    "url": "assets/aistudio/Screenshot_2026-12-16-15-43-53-39_320a9a695de7cdce83ed5281148d6f19_a9ead363.jpg",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_2026-12-16-15-42-43-35_320a9a695de7cdce83ed5281148d6f19_348cf7e0.jpg",
+    "revision": null
+  }, {
     "url": "apple-touch-icon.png",
     "revision": "36633980635648a8a2ff2516f02a7f87"
   }, {

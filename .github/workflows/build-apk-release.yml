@@ -2,14 +2,17 @@ name: Build & Release Android APK
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
         description: 'Release tag name (e.g. v1.0.0)'
-        required: true
-        default: 'v1.0.0'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -36,6 +39,11 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
@@ -45,8 +53,12 @@ jobs:
       - name: Build Android APK
         working-directory: android
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
 
       - name: Prepare APK artifact
         run: |
@@ -62,10 +74,12 @@ jobs:
       - name: Determine release tag
         id: tag
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.release_tag }}" ]; then
             echo "name=${{ github.event.inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
             echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=v1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Publish APK to GitHub Releases
@@ -74,6 +88,7 @@ jobs:
           tag_name: ${{ steps.tag.outputs.name }}
           name: KathaFlow Studio ${{ steps.tag.outputs.name }}
           generate_release_notes: true
+          make_latest: true
           overwrite_files: true
           files: |
             release-artifacts/kathaflow-studio-android.apk
