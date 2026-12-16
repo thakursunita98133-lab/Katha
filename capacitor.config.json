@@ -1,0 +1,13 @@
+{
+  "appId": "com.kathaflow.studio",
+  "appName": "KathaFlow Studio",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0B0D10",
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
