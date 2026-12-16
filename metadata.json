@@ -1,0 +1,6 @@
+{
+  "name": "KathaFlow Studio",
+  "description": "Professional AI filmmaking studio with multi-track timeline editing, real-time AI filters, Ghibli & realistic talking avatars, voice cloning synthesis, and 4K cloud rendering.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
